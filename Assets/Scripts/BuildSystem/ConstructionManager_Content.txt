@@ -1,0 +1,397 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+
+public class ConstructionManager : MonoBehaviour
+{
+    public static ConstructionManager Instance { get; set; }
+
+    public GameObject itemToBeConstructed;
+    public bool inConstructionMode = false;
+    public GameObject constructionHoldingSpot;
+
+    public bool isValidPlacement;
+
+    public bool selectingAGhost;
+    public GameObject selectedGhost;
+    public GameObject constructionUI;
+
+    public GameObject player;
+
+    // Materials we store as refereces for the ghosts
+    public Material ghostSelectedMat;
+    public Material ghostSemiTransparentMat;
+    public Material ghostFullTransparentMat;
+    
+    public Vector3 doorOffset;
+
+    // We keep a reference to all ghosts currently in our world,
+    // so the manager can monitor them for various operations
+    public List<GameObject> allGhostsInExistence = new List<GameObject>();
+
+    public GameObject itemToBeDestroyed;
+
+    private void Awake()
+    {
+        if (Instance != null && Instance != this)
+        {
+            Destroy(gameObject);
+        }
+        else
+        {
+            Instance = this;
+        }
+    }
+
+    public void ActivateConstructionPlacement(string itemToConstruct)
+    {
+        GameObject item = Instantiate(Resources.Load<GameObject>(itemToConstruct));
+
+        //change the name of the gameobject so it will not be (clone)
+        item.name = itemToConstruct;
+
+        item.transform.SetParent(constructionHoldingSpot.transform, false);
+        itemToBeConstructed = item;
+        itemToBeConstructed.GetComponent<Constructable>().isActive = true;
+
+        // Disabling the non-trigger collider so our mouse can cast a ray
+        itemToBeConstructed.GetComponent<Constructable>().solidCollider.enabled = false;
+
+        // Actiavting Construction mode
+        inConstructionMode = true;
+    }
+
+    private void GetAllGhosts(GameObject itemToBeConstructed)
+    {
+        List<GameObject> ghostlist = itemToBeConstructed.gameObject.GetComponent<Constructable>().ghostList;
+
+        foreach (GameObject ghost in ghostlist)
+        {
+            Debug.Log(ghost);
+            allGhostsInExistence.Add(ghost);
+        }
+    }
+
+    private void PerformGhostDeletionScan()
+    {
+
+        foreach (GameObject ghost in allGhostsInExistence)
+        {
+            if (ghost != null)
+            {
+                if (ghost.GetComponent<GhostItem>().hasSamePosition == false) // if we did not already add a flag
+                {
+                    foreach (GameObject ghostX in allGhostsInExistence)
+                    {
+                        // First we check that it is not the same object
+                        if (ghost.gameObject != ghostX.gameObject)
+                        {
+                            // If its not the same object but they have the same position
+                            if (XPositionToAccurateFloat(ghost) == XPositionToAccurateFloat(ghostX) && ZPositionToAccurateFloat(ghost) == ZPositionToAccurateFloat(ghostX))
+                            {
+                                if (ghost != null && ghostX != null)
+                                {
+                                    // setting the flag
+                                    ghostX.GetComponent<GhostItem>().hasSamePosition = true;
+                                    break;
+                                }
+
+                            }
+
+                        }
+
+                    }
+
+                }
+            }
+        }
+
+        foreach (GameObject ghost in allGhostsInExistence)
+        {
+            if (ghost != null)
+            {
+                if (ghost.GetComponent<GhostItem>().hasSamePosition)
+                {
+                    DestroyImmediate(ghost);
+                }
+            }
+
+        }
+    }
+
+    private float XPositionToAccurateFloat(GameObject ghost)
+    {
+        if (ghost != null)
+        {
+            // Turning the position to a 2 decimal rounded float
+            Vector3 targetPosition = ghost.gameObject.transform.position;
+            float pos = targetPosition.x;
+            float xFloat = Mathf.Round(pos * 100f) / 100f;
+            return xFloat;
+        }
+        return 0;
+    }
+
+    private float ZPositionToAccurateFloat(GameObject ghost)
+    {
+
+        if (ghost != null)
+        {
+            // Turning the position to a 2 decimal rounded float
+            Vector3 targetPosition = ghost.gameObject.transform.position;
+            float pos = targetPosition.z;
+            float zFloat = Mathf.Round(pos * 100f) / 100f;
+            return zFloat;
+
+        }
+        return 0;
+    }
+
+    private void Update()
+    {
+
+        if (inConstructionMode)
+        {
+            constructionUI.SetActive(true);
+        }
+        else 
+        {
+            constructionUI.SetActive(false);
+        }
+
+        if (itemToBeConstructed != null && inConstructionMode)
+        {
+            if (itemToBeConstructed.name == "FoundationModel")
+            {
+                if (CheckValidConstructionPosition())
+                {
+                    isValidPlacement = true;
+                    itemToBeConstructed.GetComponent<Constructable>().SetValidColor();
+                }
+                else
+                {
+                    isValidPlacement = false;
+                    itemToBeConstructed.GetComponent<Constructable>().SetInvalidColor();
+                }
+            }
+
+
+            Ray ray = Camera.main.ScreenPointToRay(Input.mousePosition);
+            RaycastHit hit;
+            if (Physics.Raycast(ray, out hit))
+            {
+                var selectionTransform = hit.transform;
+                if (selectionTransform.gameObject.CompareTag("ghost")  && itemToBeConstructed.name =="FoundationModel")
+                {
+                    itemToBeConstructed.SetActive(false);
+                    selectingAGhost = true;
+                    selectedGhost = selectionTransform.gameObject;
+                }
+                else if (selectionTransform.gameObject.CompareTag("wallGhost") && (itemToBeConstructed.name == "WallModel" || itemToBeConstructed.name == "DoorModel"))
+                {
+                    itemToBeConstructed.SetActive(false);
+                    selectingAGhost = true;
+                    selectedGhost = selectionTransform.gameObject;
+                }
+                // Mevcut duvar ve kapý kontrolünün yanýna tavaný da ekle
+                // ... Update metodu içindeki Raycast kýsmýnda:
+                else if (selectionTransform.gameObject.CompareTag("ceilingGhost") && itemToBeConstructed.name == "CeilingModel")
+                {
+                    itemToBeConstructed.SetActive(false);
+                    selectingAGhost = true;
+                    selectedGhost = selectionTransform.gameObject;
+                }
+                else
+                {
+                    itemToBeConstructed.SetActive(true);
+                    selectedGhost = null;
+                    selectingAGhost = false;     
+                }
+
+            }
+        }
+
+        // Left Mouse Click to Place item
+        if (Input.GetMouseButtonDown(0) && inConstructionMode)
+        {
+            if (isValidPlacement && selectedGhost == false && itemToBeConstructed.name == "FoundationModel") // We don't want the freestyle to be triggered when we select a ghost.
+            {
+                PlaceItemFreeStyle();
+                DestroyItem(itemToBeDestroyed);
+            }
+
+            if (selectingAGhost)
+            {
+                PlaceItemInGhostPosition(selectedGhost);
+                DestroyItem(itemToBeDestroyed);
+            }
+        }
+        // Right Mouse Click to Cancel                      //TODO - don't destroy the ui item until you actually placed it.
+        if (Input.GetKeyDown(KeyCode.X) && inConstructionMode)
+        {     // Left Mouse Button
+            itemToBeDestroyed.SetActive(true);
+            itemToBeDestroyed = null;
+            DestroyItem(itemToBeConstructed);
+            itemToBeConstructed = null;
+            inConstructionMode = false;
+
+
+        }
+    }
+
+    private void PlaceItemInGhostPosition(GameObject copyOfGhost)
+    {
+
+        Vector3 ghostPosition = copyOfGhost.transform.position;
+        Quaternion ghostRotation = copyOfGhost.transform.rotation;
+
+        selectedGhost.gameObject.SetActive(false);
+        itemToBeConstructed.gameObject.SetActive(true);
+
+        // Parent ayarýný yaptýktan sonra pozisyon verelim
+        itemToBeConstructed.transform.SetParent(EnvironmentManager.Instance.placeables.transform, true);
+
+        // ÖNCE pozisyon ve rotasyonu eþitle
+        itemToBeConstructed.transform.position = ghostPosition;
+        itemToBeConstructed.transform.rotation = ghostRotation;
+
+        // EÐER DoorModel ise offset uygula
+        if (itemToBeConstructed.name == "DoorModel")
+        {
+            // ghostRotation yerine modelin kendi transform yönlerini kullanýyoruz
+            itemToBeConstructed.transform.position += itemToBeConstructed.transform.right * doorOffset.x;
+            itemToBeConstructed.transform.position += itemToBeConstructed.transform.up * doorOffset.y;
+            itemToBeConstructed.transform.position += itemToBeConstructed.transform.forward * doorOffset.z;
+        }
+
+        // Enabling back the solider collider that we disabled earlier
+        itemToBeConstructed.GetComponent<Constructable>().solidCollider.enabled = true;
+
+        // Setting the default color/material
+        itemToBeConstructed.GetComponent<Constructable>().SetDefaultColor();
+
+        if (itemToBeConstructed.name == "FoundationModel")
+        {
+            // Making the Ghost Children to no longer be children of this item
+            itemToBeConstructed.GetComponent<Constructable>().ExtractGhostMembers();
+            itemToBeConstructed.tag = "placedFoundation";
+            // Adding all the ghosts of this item into the manager's ghost bank
+            GetAllGhosts(itemToBeConstructed);
+            PerformGhostDeletionScan();
+        }
+        else if (itemToBeConstructed.name == "WallModel" || itemToBeConstructed.name == "DoorModel")
+        {
+            if (itemToBeConstructed.name == "WallModel")
+            {
+                itemToBeConstructed.tag = "placedWall";
+            }
+            else if (itemToBeConstructed.name == "DoorModel")
+            {
+                itemToBeConstructed.tag = "placedDoor";
+            }
+
+            DestroyItem(selectedGhost);
+        }
+       
+        else if (itemToBeConstructed.name == "CeilingModel")
+        {
+            // Tavan yerleþtiðinde tag'ini güncelle
+            itemToBeConstructed.tag = "placedCeiling";
+
+            // Tavanýn içindeki hayaletleri (kendi yanlarýndaki tavan hayaletleri ve üstündeki duvar hayaletleri) dýþarý çýkar
+            itemToBeConstructed.GetComponent<Constructable>().ExtractGhostMembers();
+
+            // Bu yeni hayaletleri listeye ekle ve çakýþanlarý sil
+            GetAllGhosts(itemToBeConstructed);
+            PerformGhostDeletionScan();
+
+            // Kullanýlan hayaleti (duvardaki veya diðer tavandaki) yok et
+            DestroyItem(selectedGhost);
+        }
+
+        itemToBeConstructed = null;
+
+        inConstructionMode = false;
+    }
+
+    
+
+    private void PlaceItemFreeStyle()
+    {
+        // Setting the parent to placeables for saving
+        itemToBeConstructed.transform.SetParent(EnvironmentManager.Instance.placeables.transform, true);
+
+        // Making the Ghost Children to no longer be children of this item
+        itemToBeConstructed.GetComponent<Constructable>().ExtractGhostMembers();
+        // Setting the default color/material
+        itemToBeConstructed.GetComponent<Constructable>().SetDefaultColor();
+        itemToBeConstructed.GetComponent<Constructable>().isActive = false;
+        itemToBeConstructed.GetComponent<Constructable>().enabled = false;
+        // Enabling back the solider collider that we disabled earlier
+        itemToBeConstructed.GetComponent<Constructable>().solidCollider.enabled = true;
+
+        //Adding all the ghosts of this item into the manager's ghost bank
+        GetAllGhosts(itemToBeConstructed);
+        PerformGhostDeletionScan();
+
+        itemToBeConstructed = null;
+
+        inConstructionMode = false;
+    }
+
+    void DestroyItem(GameObject item)
+    {
+        if (item == null) return;
+        
+        InventoryItem inventoryItem = item.GetComponent<InventoryItem>();
+        if (inventoryItem != null)
+        {
+             // Get slot reference BEFORE anything else
+             InventorySlot slot = inventoryItem.GetComponentInParent<InventorySlot>();
+             if (slot == null)
+             {
+                 foreach (var s in InventorySystem.Instance.slotList)
+                 {
+                     if (s.itemInSlot == inventoryItem)
+                     {
+                         slot = s;
+                         break;
+                     }
+                 }
+             }
+
+             // Decrease amount by 1 only
+             inventoryItem.amountInInventory--;
+
+             if (inventoryItem.amountInInventory <= 0)
+             {
+                 if (slot != null) slot.itemInSlot = null;
+                 DestroyImmediate(item);
+             }
+             else
+             {
+                 // Reactivate and update visual
+                 item.SetActive(true);
+                 if (slot != null) slot.UpdateItemInSlot();
+             }
+        }
+        else
+        {
+             DestroyImmediate(item);
+        }
+
+        InventorySystem.Instance.ReCalculateList();
+        CraftingSystem.Instance.RefreshNeededItems();
+    }
+
+    private bool CheckValidConstructionPosition()
+    {
+        if (itemToBeConstructed != null)
+        {
+            return itemToBeConstructed.GetComponent<Constructable>().isValidToBeBuilt;
+        }
+
+        return false;
+    }
+}
